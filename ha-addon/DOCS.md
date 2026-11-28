@@ -79,6 +79,7 @@ The addon provides a web UI accessible via the HA sidebar (panel icon: cat). Fea
 - Lock/Free buttons for manual curfew control
 - Schedule management (create, edit, delete, enable/disable)
 - Two schedule types: **Curfew** (kept in between the times) and **Allowed out** (may go out only between the times, kept in the rest of the time). Kept in always lets the cat come back in
+- A new schedule can be created for several cats at once. Each cat gets its own copy, which you can edit, pause or delete for that cat alone. Locking or unlocking one cat by hand only affects that cat; its schedule is not changed and takes over again at the next lock or unlock time
 - Device status (battery, signal, lock mode)
 - Event log with pagination
 - Settings page (read-only in HA mode — configure via addon settings)

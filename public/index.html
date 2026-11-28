@@ -249,6 +249,9 @@ body{
   user-select:none;font-family:'Outfit',sans-serif;
 }
 .day-check.selected{background:var(--amber);color:#fff;border-color:var(--amber)}
+.cat-check{width:auto;padding:0 .75rem;font-size:.75rem}
+.cat-check.locked{cursor:default;opacity:.85}
+.form-hint{color:var(--text-muted);font-size:.65rem;margin-top:.3rem}
 .btn-submit{
   background:linear-gradient(135deg,var(--amber),#0277bd);color:#fff;
   font-weight:700;padding:.6rem 1.5rem;border-radius:var(--radius-sm);
@@ -395,8 +398,9 @@ body{
   <div class="form-section panel-body collapsed" id="schedPanel">
     <form id="schedForm" class="form-grid">
       <div class="form-group">
-        <label class="form-label">Cat</label>
-        <select class="form-select" id="fCat" required></select>
+        <label class="form-label" id="fCatLabel">Cats</label>
+        <div class="days-row" id="fCats"></div>
+        <div class="form-hint" id="fCatHint">Pick one or more. Each cat gets its own copy of the schedule.</div>
       </div>
       <div class="form-group">
         <label class="form-label">Schedule Name</label>
@@ -686,9 +690,25 @@ async function loadMoreEvents() {
   } catch(e) { toast('Failed to load events', 'error'); }
 }
 
+// Cats the new schedule is for. Creating: any number. Editing: the one cat
+// that owns the schedule (locked).
+let selectedCats = new Set();
 function renderCatSelect() {
-  const sel = document.getElementById('fCat');
-  sel.innerHTML = '<option value="" disabled selected>Select a cat…</option>' + state.cats.map(c=>`<option value="${c.id}">${c.name}</option>`).join('');
+  const editing = editingScheduleId !== null;
+  // Forget cats that no longer exist
+  selectedCats = new Set([...selectedCats].filter(id => state.cats.some(c => c.id === id)));
+  document.getElementById('fCats').innerHTML = state.cats.map(c =>
+    `<div class="day-check cat-check ${selectedCats.has(c.id)?'selected':''} ${editing?'locked':''}" onclick="toggleCat(${c.id})">${esc(c.name)}</div>`
+  ).join('');
+  document.getElementById('fCatLabel').textContent = editing ? 'Cat' : 'Cats';
+  document.getElementById('fCatHint').textContent = editing
+    ? 'Editing changes this cat\'s schedule only.'
+    : 'Pick one or more. Each cat gets its own copy of the schedule.';
+}
+function toggleCat(id) {
+  if (editingScheduleId !== null) return;
+  selectedCats.has(id) ? selectedCats.delete(id) : selectedCats.add(id);
+  renderCatSelect();
 }
 
 function renderDays() {
@@ -765,7 +785,8 @@ async function deleteSched(id) {
 
 function editSched(s) {
   editingScheduleId = s.id;
-  document.getElementById('fCat').value = s.cat_id;
+  selectedCats = new Set([s.cat_id]);
+  renderCatSelect();
   document.getElementById('fName').value = s.name;
   document.getElementById('fLock').value = s.lock_time;
   document.getElementById('fUnlock').value = s.unlock_time;
@@ -812,7 +833,8 @@ function cancelEdit() {
   editingScheduleId = null;
   setSunset(false);
   setMode('curfew');
-  document.getElementById('fCat').selectedIndex = 0;
+  selectedCats = new Set();
+  renderCatSelect();
   document.getElementById('fName').value = '';
   document.getElementById('fLock').value = '21:00';
   document.getElementById('fUnlock').value = '07:00';
@@ -877,8 +899,10 @@ document.getElementById('schedForm').addEventListener('submit', async (e) => {
   if (!sunsetMode && lockTime === unlockTime) { toast('Lock and unlock times cannot be the same', 'error'); return; }
   if (selectedDays.size === 0) { toast('Select at least one day', 'error'); return; }
 
-  // Check for overlapping schedules on the same cat
-  const catId = Number(document.getElementById('fCat').value);
+  if (selectedCats.size === 0) { toast('Select at least one cat', 'error'); return; }
+
+  // Check for overlapping schedules on each chosen cat
+  for (const catId of selectedCats) {
   const cat = state.cats.find(c => c.id === catId);
   if (cat && cat.schedules) {
     const toMin = t => { const [h,m] = t.split(':').map(Number); return h*60+m; };
@@ -897,8 +921,9 @@ document.getElementById('schedForm').addEventListener('submit', async (e) => {
       return newRanges.some(([a1,a2]) => sRanges.some(([b1,b2]) => a1 < b2 && b1 < a2));
     });
     if (overlap) {
-      toast(`Warning: overlaps with "${overlap.name}" (${overlap.lock_time}-${overlap.unlock_time})`, 'error');
+      toast(`Warning: ${cat.name} — overlaps with "${overlap.name}" (${overlap.lock_time}-${overlap.unlock_time})`, 'error');
     }
+  }
   }
 
   const btn = document.getElementById('fSubmit');
@@ -917,11 +942,12 @@ document.getElementById('schedForm').addEventListener('submit', async (e) => {
       await put(`/api/curfew/${editingScheduleId}`, body);
       toast('Schedule updated');
     } else {
-      body.cat_id = Number(document.getElementById('fCat').value);
+      body.cat_ids = [...selectedCats];
       await post('/api/curfew', body);
-      toast('Schedule created');
+      const names = body.cat_ids.map(id => state.cats.find(c => c.id === id)?.name).filter(Boolean);
+      toast(names.length > 1 ? `Schedule created for ${names.join(', ')}` : 'Schedule created');
     }
-    document.getElementById('fCat').selectedIndex = 0;
+    selectedCats = new Set();
     document.getElementById('fName').value = '';
     document.getElementById('fLock').value = '21:00';
     document.getElementById('fUnlock').value = '07:00';
@@ -930,6 +956,7 @@ document.getElementById('schedForm').addEventListener('submit', async (e) => {
     selectedDays = new Set([0,1,2,3,4,5,6]);
     renderDays();
     editingScheduleId = null;
+    renderCatSelect();
     btn.textContent = 'Create Schedule';
     document.getElementById('fCancel').style.display = 'none';
     await refresh();

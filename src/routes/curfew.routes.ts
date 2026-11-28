@@ -57,9 +57,13 @@ export function curfewRoutes(fastify: FastifyInstance, deps: CurfewDeps): void {
     return schedules.getAll().map(toApi);
   });
 
+  // Create a schedule. `cat_ids` creates the same schedule for several cats
+  // (one schedule row per cat, each edited/toggled on its own); the older
+  // single `cat_id` form still works and returns one object.
   fastify.post<{
     Body: {
-      cat_id: number;
+      cat_id?: number;
+      cat_ids?: number[];
       name: string;
       days_of_week: number[];
       lock_time?: string;
@@ -70,16 +74,26 @@ export function curfewRoutes(fastify: FastifyInstance, deps: CurfewDeps): void {
     };
   }>("/api/curfew", async (request, reply) => {
     const body = request.body;
+    const multi = Array.isArray(body.cat_ids);
+    const catIds = multi
+      ? [...new Set(body.cat_ids)]
+      : body.cat_id
+        ? [body.cat_id]
+        : [];
 
-    if (!body.cat_id || !body.name || !body.unlock_time || (!body.lock_time && !body.lock_at_sunset)) {
+    if (catIds.length === 0 || !body.name || !body.unlock_time || (!body.lock_time && !body.lock_at_sunset)) {
       return reply.status(400).send({
-        error: "cat_id, name, unlock_time and lock_time (or lock_at_sunset) are required",
+        error: "cat_id (or cat_ids), name, unlock_time and lock_time (or lock_at_sunset) are required",
       });
     }
+    if (!catIds.every((id) => Number.isInteger(id))) {
+      return reply.status(400).send({ error: "cat_ids must be an array of cat ids" });
+    }
 
-    const cat = cats.getById(body.cat_id);
-    if (!cat) {
-      return reply.status(404).send({ error: "Cat not found" });
+    // All-or-nothing: check every cat before creating anything
+    const missing = catIds.filter((id) => !cats.getById(id));
+    if (missing.length > 0) {
+      return reply.status(404).send({ error: `Cat not found: ${missing.join(", ")}` });
     }
 
     const validationError = validateScheduleBody(body as Record<string, unknown>);
@@ -87,23 +101,29 @@ export function curfewRoutes(fastify: FastifyInstance, deps: CurfewDeps): void {
       return reply.status(400).send({ error: validationError });
     }
 
-    const created = schedules.create({
-      cat_id: body.cat_id,
-      name: body.name,
-      days_of_week: body.days_of_week || [0, 1, 2, 3, 4, 5, 6],
-      // Placeholder until the sunset refresh below fills in today's time
-      lock_time: body.lock_time || "20:00",
-      unlock_time: body.unlock_time,
-      lock_at_sunset: !!body.lock_at_sunset,
-      lock_offset_min: body.lock_offset_min ?? 0,
-      mode: body.mode ?? "curfew",
-    });
+    const createdIds: number[] = [];
+    for (const catId of catIds) {
+      const created = schedules.create({
+        cat_id: catId,
+        name: body.name,
+        days_of_week: body.days_of_week || [0, 1, 2, 3, 4, 5, 6],
+        // Placeholder until the sunset refresh below fills in today's time
+        lock_time: body.lock_time || "20:00",
+        unlock_time: body.unlock_time,
+        lock_at_sunset: !!body.lock_at_sunset,
+        lock_offset_min: body.lock_offset_min ?? 0,
+        mode: body.mode ?? "curfew",
+      });
+      scheduler.refreshSunsetTimes(created.id);
+      scheduler.createJobs(created.id);
+      createdIds.push(created.id);
+    }
+    for (const catId of catIds) {
+      await scheduler.applyCat(catId);
+    }
 
-    scheduler.refreshSunsetTimes(created.id);
-    scheduler.createJobs(created.id);
-    await scheduler.applyCat(created.cat_id);
-
-    return reply.status(201).send(toApi(schedules.getById(created.id)!));
+    const result = createdIds.map((id) => toApi(schedules.getById(id)!));
+    return reply.status(201).send(multi ? result : result[0]);
   });
 
   fastify.put<{
