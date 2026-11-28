@@ -32,7 +32,9 @@ ssh pve "systemctl restart surepet"
 
 Commit and push, then bump `version` in `ha-addon/config.yaml` AND `APP_VERSION` in `ha-addon/build.yaml` + `ha-addon/Dockerfile` to the same value on every release. `APP_VERSION` is what busts the Docker cache of the GitHub source download — if it stays the same, the add-on updates to the new version number but keeps running the old code (hit with 1.0.15). Then update the addon in HA.
 
-**Every deploy, in this order — the last step is mandatory:**
+**Deploy with `scripts/deploy-ha.sh`** (after the version bump, commit and push). It runs every step below and stops on the first failure. `scripts/deploy-ha.sh --check` runs only the pre-flight checks. Credentials come from `/Users/mackmood/HA/.env` (override with `HA_ENV=`). It refuses to deploy with an unclean tree, unpushed main, or mismatched version / `APP_VERSION`. It skips the update when the version is already installed, so a re-run just re-verifies and refreshes HA.
+
+What it does, in order — if done by hand, the last step is still mandatory:
 1. `ha store reload` then `ha apps update fe036eec_surepet-curfew` (from the HA SSH add-on, with `SUPERVISOR_TOKEN` exported)
 2. Check `ha apps info …` shows the new `version`, and the add-on log shows the new code running
 3. **Refresh HA's update entity:** call `homeassistant.update_entity` with `entity_id: update.surepet_per_cat_curfew_update` via the HA REST API, then wait until it reads `off` with the new `installed_version` (~15 s). A CLI deploy does not tell HA core. Without this, Settings keeps offering the update you just installed, and clicking it fails with Supervisor "No update available" (it happened after every CLI deploy until 1.0.21). A deploy is not finished until this entity is `off`
